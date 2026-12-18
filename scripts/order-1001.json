@@ -1,0 +1,10 @@
+{
+  "shop": "demo-coffee.example",
+  "orderId": "1001",
+  "customer": "Erika Mustermann",
+  "currency": "EUR",
+  "lines": [
+    {"description": "Coffee beans 1 kg", "quantity": 2, "unitNet": 10.00, "vatRate": 7},
+    {"description": "Coffee mug", "quantity": 1, "unitNet": 5.00, "vatRate": 19}
+  ]
+}

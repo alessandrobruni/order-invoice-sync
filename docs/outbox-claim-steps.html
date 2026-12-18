@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outbox claim, step by step</title>
+<style>
+  :root {
+    --ink: #1e1e1e; --muted: #495057; --line: #dee2e6; --soft: #f8f9fa;
+    --due-bg: #ebfbee; --due: #2b8a3e; --hid-bg: #e9ecef; --hid: #495057;
+    --sent-bg: #e7f5ff; --sent: #1864ab; --chg-bg: #fff4e6; --chg: #d9480f;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  }
+  body { margin: 0; background: #ffffff; color: var(--ink);
+         font: 15px/1.6 "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .rule { background: #fff9db; border: 1px solid #f08c00; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px;
+        font: 13px/1.5 var(--mono); overflow-x: auto; margin: 0 0 18px; }
+  .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  button { font: inherit; font-size: 14px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+           background: #fff; color: var(--ink); cursor: pointer; }
+  button.on { border-color: #1971c2; color: #1971c2; }
+  .now { font-family: var(--mono); font-size: 13px; margin-left: 8px; }
+  .cap { margin: 0 0 10px; min-height: 3em; }
+  .wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 720px; }
+  th { text-align: left; font-weight: 600; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid #adb5bd; }
+  td { padding: 5px 8px; border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 13px; }
+  td.note { font-family: inherit; color: var(--muted); }
+  td.chg { background: var(--chg-bg); color: var(--chg); }
+  .pill { display: inline-block; padding: 0 9px; border-radius: 9px; font-size: 13px; font-family: inherit; }
+  .due { background: var(--due-bg); color: var(--due); } .hid { background: var(--hid-bg); color: var(--hid); }
+  .sent { background: var(--sent-bg); color: var(--sent); } .chgp { background: var(--chg-bg); color: var(--chg); }
+  .legend { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .legend .pill { margin-left: 10px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Outbox claim, step by step</h1>
+<p class="sub">Batch size 5, lease 30 s, two pollers (A and B). The values are the ones in <code>application.yml</code>.</p>
+<div class="rule">The claim takes a row only when <code>status = 'PENDING'</code> and <code>next_attempt_at &lt;= now()</code>.
+The claim moves <code>next_attempt_at</code> 30 s ahead (the lease), a failure moves it by the backoff.
+When that time has passed, the row is visible again.</div>
+<pre>UPDATE outbox
+SET attempts = attempts + 1,
+    next_attempt_at = now() + make_interval(secs => :leaseSeconds)
+WHERE id IN (
+    SELECT id FROM outbox
+    WHERE status = 'PENDING' AND next_attempt_at &lt;= now()
+    ORDER BY next_attempt_at, id
+    LIMIT :batchSize
+    FOR UPDATE SKIP LOCKED)
+RETURNING id, invoice_id, idempotency_key, attempts, payload</pre>
+<div class="bar" id="bar"></div>
+<p class="cap" id="cap"></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>invoice_id</th><th>status</th><th>attempts</th><th>next_attempt_at</th><th>claim sees it?</th><th>note</th></tr></thead>
+<tbody id="tb"></tbody></table></div>
+<div class="legend"><span class="pill due">due</span> next_attempt_at &le; now
+<span class="pill hid">hidden</span> in the future <span class="pill sent">sent</span> done
+<span class="pill chgp">changed</span> by this step. Keys: &larr; &rarr;</div>
+</main>
+<script>
+const P = 'PENDING', X = 'SENT';
+const S = [
+{now:'10:00:00', cap:'Before the claim. The claim only sees PENDING rows with next_attempt_at <= now: rows 1-6. Row 7 waits for its retry.', r:[
+[1,101,P,0,'09:59:50',''],[2,102,P,0,'09:59:52',''],[3,103,P,0,'09:59:55',''],[4,104,P,0,'09:59:57',''],[5,105,P,0,'09:59:58',''],[6,106,P,0,'09:59:59',''],[7,107,P,1,'10:00:20','retry after a 503']]},
+{now:'10:00:00', cap:'Poller A claims. The inner SELECT orders the due rows and takes 5 (LIMIT 5, FOR UPDATE SKIP LOCKED). The UPDATE adds 1 to attempts and moves next_attempt_at 30 s ahead. Commit at once: the lock is gone, the future time protects the rows.', r:[
+[1,101,P,1,'10:00:30','A, lease until 10:00:30'],[2,102,P,1,'10:00:30','A'],[3,103,P,1,'10:00:30','A'],[4,104,P,1,'10:00:30','A'],[5,105,P,1,'10:00:30','A'],[6,106,P,0,'09:59:59','due, but beyond LIMIT 5'],[7,107,P,1,'10:00:20','retry after a 503']]},
+{now:'10:00:01', cap:'Poller B claims one second later. Rows 1-5 are in the future, so its WHERE does not even see them. B gets row 6.', r:[
+[1,101,P,1,'10:00:30','A is sending'],[2,102,P,1,'10:00:30','A is sending'],[3,103,P,1,'10:00:30','A is sending'],[4,104,P,1,'10:00:30','A is sending'],[5,105,P,1,'10:00:30','A is sending'],[6,106,P,1,'10:00:31','B, lease until 10:00:31'],[7,107,P,1,'10:00:20','retry after a 503']]},
+{now:'10:00:02', cap:'The answers arrive. 201 means SENT, with WHERE attempts = 1. Instance A freezes while sending row 5, so nothing is written for it.', r:[
+[1,101,X,1,'10:00:30','201, by A'],[2,102,X,1,'10:00:30','201, by A'],[3,103,X,1,'10:00:30','201, by A'],[4,104,X,1,'10:00:30','201, by A'],[5,105,P,1,'10:00:30','A frozen, no answer'],[6,106,X,1,'10:00:31','201, by B'],[7,107,P,1,'10:00:20','retry after a 503']]},
+{now:'10:00:31', cap:'The lease is over: row 5 is in the past again, exactly like row 7. Same rule for both. B claims them (ordered by next_attempt_at: 7, then 5) and attempts becomes 2.', r:[
+[1,101,X,1,'10:00:30',''],[2,102,X,1,'10:00:30',''],[3,103,X,1,'10:00:30',''],[4,104,X,1,'10:00:30',''],[5,105,P,2,'10:01:01','B takes over'],[6,106,X,1,'10:00:31',''],[7,107,P,2,'10:01:01','B, second try']]},
+{now:'10:00:35', cap:'A wakes up and runs UPDATE ... WHERE id = 5 AND attempts = 1: 0 rows, because attempts is now 2. Its result is thrown away. B sent with the same Idempotency-Key, so the accounting API books the invoice once.', r:[
+[1,101,X,1,'10:00:30',''],[2,102,X,1,'10:00:30',''],[3,103,X,1,'10:00:30',''],[4,104,X,1,'10:00:30',''],[5,105,X,2,'10:01:01','A: 0 rows. B: 201'],[6,106,X,1,'10:00:31',''],[7,107,X,2,'10:01:01','201, by B']]}];
+let cur = 0;
+const bar = document.getElementById('bar'), tb = document.getElementById('tb'), cap = document.getElementById('cap');
+function sees(r, now) {
+  if (r[2] === X) return '<span class="pill sent">sent</span>';
+  return r[4] <= now ? '<span class="pill due">due</span>' : '<span class="pill hid">hidden</span>';
+}
+function go(i) { cur = (i + S.length) % S.length; draw(); }
+function button(text, onClick, on) {
+  const b = document.createElement('button'); b.textContent = text; b.onclick = onClick; if (on) b.className = 'on';
+  bar.appendChild(b);
+}
+function draw() {
+  bar.innerHTML = '';
+  button('Back', () => go(cur - 1));
+  S.forEach((s, i) => button(String(i + 1), () => go(i), i === cur));
+  button('Next', () => go(cur + 1));
+  const t = document.createElement('span'); t.className = 'now'; t.textContent = 'now = ' + S[cur].now; bar.appendChild(t);
+  const s = S[cur], p = cur ? S[cur - 1] : null;
+  cap.textContent = 'Step ' + (cur + 1) + '. ' + s.cap;
+  tb.innerHTML = s.r.map((r, i) => {
+    const c = k => p && p.r[i][k] !== r[k] ? ' class="chg"' : '';
+    return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td' + c(2) + '>' + r[2] + '</td><td' + c(3) + '>' + r[3] +
+           '</td><td' + c(4) + '>' + r[4] + '</td><td>' + sees(r, s.now) + '</td><td class="note">' + r[5] + '</td></tr>';
+  }).join('');
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight') go(cur + 1);
+  if (e.key === 'ArrowLeft') go(cur - 1);
+});
+draw();
+</script>
+</body>
+</html>

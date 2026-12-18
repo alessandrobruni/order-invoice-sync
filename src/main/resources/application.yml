@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: order-invoice-sync
+
+  # Read the same .env used by docker compose, so the password lives in one place.
+  config:
+    import: optional:file:.env[.properties]
+
+  # Virtual threads for Tomcat request handling and for @Scheduled jobs.
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://localhost:${POSTGRES_PORT:5432}/orders
+    username: orders_app
+    password: ${POSTGRES_PASSWORD}
+    hikari:
+      # Virtual threads are cheap, connections are not: this is the real limit on parallel database work.
+      maximum-pool-size: 10
+
+app:
+  invoice:
+    # Decides the invoice date, and with it the year of the number sequence.
+    zone: Europe/Berlin
+
+  outbox:
+    scheduling-enabled: true
+    poll-delay-ms: 500
+    # Rows claimed per poll; they are sent in parallel, one virtual thread each.
+    batch-size: 20
+    max-attempts: 5
+    # Retry delays: 1 s, 2 s, 4 s, 8 s ... up to backoff-max.
+    backoff-base: 1s
+    backoff-max: 5m
+    # A claimed row is invisible to other pollers for this long. Must be longer than one send (see datev timeouts).
+    lease: 30s
+
+  datev:
+    # Fake accounting API (a stand-in for DATEV, not its real format). The "demo" profile points it at this app.
+    base-url: http://localhost:8089
+    connect-timeout: 2s
+    read-timeout: 5s

@@ -1,0 +1,15 @@
+# Build
+target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+/out/
+
+# Local secrets (copy .env.example to .env)
+.env
+
+# Misc
+*.log
+.DS_Store

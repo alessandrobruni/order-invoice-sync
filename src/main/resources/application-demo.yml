@@ -1,0 +1,7 @@
+# Demo profile: the app also plays the accounting API (FakeAccountingController), and fails on purpose
+# now and then, so the retries show up in the log.
+app:
+  datev:
+    base-url: http://localhost:${server.port:8080}/fake-datev
+  fake-datev:
+    failure-rate: 0.3

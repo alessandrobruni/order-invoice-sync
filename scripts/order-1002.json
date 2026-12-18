@@ -1,0 +1,10 @@
+{
+  "shop": "demo-coffee.example",
+  "orderId": "1002",
+  "customer": "Max Mustermann",
+  "currency": "EUR",
+  "lines": [
+    {"description": "Espresso grinder", "quantity": 1, "unitNet": 149.00, "vatRate": 19},
+    {"description": "Coffee beans 500 g", "quantity": 3, "unitNet": 6.50, "vatRate": 7}
+  ]
+}
