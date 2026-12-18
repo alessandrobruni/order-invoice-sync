@@ -31,37 +31,16 @@ format). No real accounts, no keys.
 
 ## How it works
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Shop as Fake shop
-    participant App as Webhook endpoint
-    participant DB as PostgreSQL
-    participant Poller as Outbox poller
-    participant Acc as Fake accounting API
+A new order, then the same order again. One webhook is one database transaction: the unique key decides about
+duplicates, and the counter row of the year stays locked until the commit, so numbers are unique and without gaps:
 
-    Shop->>App: POST /webhooks/orders (at least once)
-    App->>DB: INSERT INTO order_inbox ... ON CONFLICT DO NOTHING
-    alt order already there
-        App-->>Shop: 200 + existing invoice number
-    else new order
-        App->>DB: next number of the year (row lock until commit)
-        App->>DB: INSERT invoice, invoice_line, outbox (PENDING)
-        App->>DB: COMMIT
-        App-->>Shop: 201 + invoice number
-    end
-    loop every 500 ms, on every instance
-        Poller->>DB: claim due rows (FOR UPDATE SKIP LOCKED, lease)
-        Poller->>Acc: POST /invoices, Idempotency-Key = invoice number
-        alt 2xx
-            Poller->>DB: status = SENT
-        else timeout, 5xx, 408, 429
-            Poller->>DB: next_attempt_at = now() + backoff
-        else other 4xx, or attempts used up
-            Poller->>DB: status = FAILED
-        end
-    end
-```
+![Sequence of the webhook: the inbox insert accepts a new order, the counter row of the year is locked with SELECT FOR UPDATE until commit, invoice, lines and outbox row are inserted and committed together, and the shop gets 201 with the number; the same order again finds the inbox key, creates nothing and gets 200 with the same number](docs/images/sequence-webhook.svg)
+
+After the commit, the outbox poller sends the invoice. Two instances claim different rows with
+`FOR UPDATE SKIP LOCKED`, every send runs on its own virtual thread, and a retry uses the same `Idempotency-Key`,
+so the accounting API books the invoice once:
+
+![Sequence of the outbox: instance A claims two rows with FOR UPDATE SKIP LOCKED and a lease while instance B gets other rows; one invoice is answered 201 and marked SENT, the other times out and is retried after a backoff with the same Idempotency-Key, which the accounting API recognises](docs/images/sequence-outbox.svg)
 
 ### Tables
 
