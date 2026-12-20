@@ -308,6 +308,10 @@ scripts/                                    demo commands for Windows cmd
   `SELECT ... FOR UPDATE`, then `UPDATE` it. A rollback undoes the update too.
   The price: new invoices of the same year are numbered one after another. To keep that queue short, everything
   that can be done before (validation, totals) happens before the increment, and nothing slow happens after it.
+- **One sequence for all shops, to keep the example small.** The counter row is per year and shared by every
+  shop, because this repo is about inbox, outbox and concurrency. In a real multi-shop system each seller issues
+  its own invoices and needs its own gapless sequence, so the counter key would be `(shop, year)` and the invoice
+  number unique per shop. That also makes the lock per shop: different shops never wait for each other.
 - **Transactional outbox instead of calling the API in the transaction.** Calling it inside would keep a
   database connection and a row lock busy for the whole HTTP call, and a slow API would stop invoicing. Worse,
   the two systems could disagree: the call succeeds and then the commit fails (the invoice exists there, not
@@ -348,6 +352,7 @@ scripts/                                    demo commands for Windows cmd
 - [x] Integration tests with Testcontainers and WireMock, one per question above
 - [x] Demo profile with an in-app fake accounting API
 - [ ] Two instances of the app with Docker Compose: the same tests with two real JVMs
+- [ ] One invoice sequence per shop: counter keyed by `(shop, year)`
 - [ ] HMAC signature check on the webhook
 - [ ] Jitter in the backoff, so many failed rows do not retry at the same instant
 - [ ] Metrics: outbox lag, `FAILED` count (Micrometer, OpenTelemetry)
